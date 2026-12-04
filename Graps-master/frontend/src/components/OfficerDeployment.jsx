@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Shield, Users, AlertOctagon, Activity, Download, Search, CheckCircle, X, Edit2, Trash2, Upload, Lock, Unlock } from 'lucide-react';
 import { ResponsiveContainer, PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
+import { getStationForBarangay } from '../utils/stationUtils';
 
 export default function OfficerDeployment({ user, filterYear, filterMonth }) {
   const isChief = user?.role === 'decision_maker';
@@ -209,17 +210,20 @@ export default function OfficerDeployment({ user, filterYear, filterMonth }) {
       triggerToast("Error: Badge number and full name are required.");
       return;
     }
+    const assignedBarangay = newBarangay === 'Unassigned' ? null : newBarangay;
+    const mappedStation = getStationForBarangay(assignedBarangay);
+
     fetch('http://127.0.0.1:8000/api/v1/officers', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
       body: JSON.stringify({
         badge_number: newBadge,
         full_name: newName,
         rank: newRank,
         shift: newShift,
         status: newStatus,
-        assigned_barangay: newBarangay,
-        police_station: 'PS 01'
+        assigned_barangay: assignedBarangay,
+        police_station: mappedStation
       })
     })
       .then(res => {
@@ -286,6 +290,11 @@ export default function OfficerDeployment({ user, filterYear, filterMonth }) {
       triggerToast("Error: Badge number and full name are required.");
       return;
     }
+    const assignedBarangay = editBarangay === 'Unassigned' ? null : editBarangay;
+    const mappedStation = assignedBarangay
+      ? getStationForBarangay(assignedBarangay)
+      : (officerToEdit.police_station || 'PS 12');
+
     fetch(`http://127.0.0.1:8000/api/v1/officers/${officerToEdit.id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
@@ -295,7 +304,8 @@ export default function OfficerDeployment({ user, filterYear, filterMonth }) {
         rank: editRank,
         shift: editShift,
         status: editStatus,
-        assigned_barangay: editBarangay
+        assigned_barangay: assignedBarangay,
+        police_station: mappedStation
       })
     })
       .then(res => {
@@ -455,8 +465,10 @@ export default function OfficerDeployment({ user, filterYear, filterMonth }) {
         const night = total - day - evening;
 
         // Find associated police station
-        const stationMatch = officers.find(o => o.assigned_barangay === b.name);
-        const ps = stationMatch ? stationMatch.police_station : 'PS 12';
+        const stationMatch = officers.find(
+          o => o.assigned_barangay && o.assigned_barangay.toLowerCase() === b.name.toLowerCase()
+        );
+        const ps = stationMatch ? stationMatch.police_station : getStationForBarangay(b.name);
 
         // Efficiency score formula: min(100, officers / (incidents * 0.4) * 100)
         const efficiency = b.incidents > 0
@@ -1105,6 +1117,7 @@ export default function OfficerDeployment({ user, filterYear, filterMonth }) {
                     onChange={(e) => setNewBarangay(e.target.value)}
                     className="bg-slate-900 border border-slate-800 text-slate-200 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 cursor-pointer transition-colors"
                   >
+                    <option value="Unassigned">Unassigned (Station Standby)</option>
                     {barangays.map(b => (
                       <option key={b.name} value={b.name}>{b.name}</option>
                     ))}

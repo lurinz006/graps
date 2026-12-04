@@ -1,31 +1,30 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { AlertTriangle, ShieldCheck, CheckCircle2, RefreshCw, Filter, Sliders, Bell, Compass, Calendar, Sparkles, X, ShieldAlert, Building } from 'lucide-react';
+import { getStationForBarangay } from '../utils/stationUtils';
 
-const BARANGAY_STATION_MAP = {
-  'Vitali': 'PS 01', 'Tagasilay': 'PS 01', 'Tictapul': 'PS 01', 'Licomo': 'PS 01', 'Mangusu': 'PS 01', 'Sibulao': 'PS 01', 'Tigbalabag': 'PS 01',
-  'Manicahan': 'PS 02', 'Lamisahan': 'PS 02', 'Cacao': 'PS 02', 'Calabasa': 'PS 02', 'Victoria': 'PS 02',
-  'Sangali': 'PS 03', 'Bolong': 'PS 03', 'Bunguiao': 'PS 03', 'Dulian (Upper Bunguiao)': 'PS 03', 'Panubigan': 'PS 03', 'Quiniput': 'PS 03', 'Lapakan': 'PS 03',
-  'Culianan': 'PS 04', 'Pasobolong': 'PS 04', 'Mercedes': 'PS 04', 'Guisao': 'PS 04', 'Cabaluay': 'PS 04', 'Talabaan': 'PS 04', 'Landang Gua': 'PS 04', 'Landang Laum': 'PS 04', 'Pangapuyan': 'PS 04', 'Muti': 'PS 04', 'Kasanyangan': 'PS 06',
-  'Divisoria': 'PS 05', 'Lunzuran': 'PS 05', 'Putik': 'PS 05', 'Boalan': 'PS 05', 'Lumayang': 'PS 05', 'Dulian (Upper Pasonanca)': 'PS 05',
-  'Tetuan': 'PS 06', 'Canelar': 'PS 06', 'Guiwan': 'PS 06', 'Mampang': 'PS 06', 'Tugbungan': 'PS 06',
-  'Santa Maria': 'PS 07', 'Pasonanca': 'PS 07', 'Tumaga': 'PS 07', 'Cabatangan': 'PS 07', 'Dita': 'PS 07', 'Capisan': 'PS 07',
-  'Sinunuc': 'PS 08', 'Calarian': 'PS 08', 'Upper Calarian': 'PS 08', 'Malagutay': 'PS 08', 'Maasin': 'PS 08', 'Pamucutan': 'PS 08', 'Taluksangay': 'PS 08',
-  'Ayala': 'PS 09', 'Talisayan': 'PS 09', 'Recodo': 'PS 09', 'Cawit': 'PS 09', 'Tulungatung': 'PS 09',
-  'Labuan': 'PS 10', 'Sinubung': 'PS 10', 'Patalon': 'PS 10', 'Limpapa': 'PS 10', 'La Paz': 'PS 10', 'Baluno': 'PS 10',
-  'San Jose Gusu': 'PS 11', 'San Roque': 'PS 11', 'San Jose Cawa-cawa': 'PS 11', 'Campo Islam': 'PS 11', 'Baliwasan': 'PS 11',
-  'Talon-talon': 'PS 12', 'Santa Catalina': 'PS 12', 'Sta. Catalina': 'PS 12', 'Camino Nuevo': 'PS 12', 'Santo Niño': 'PS 12', 
-  'Arena Blanco': 'PS 12', 'Rio Hondo': 'PS 12', 'Mariki': 'PS 12', 'Busay': 'PS 12',
-  'Zone 1': 'PS 12', 'Zone 2': 'PS 12', 'Zone 3': 'PS 12', 'Zone 4': 'PS 12',
-  'Zone I': 'PS 12', 'Zone II': 'PS 12', 'Zone III': 'PS 12', 'Zone IV': 'PS 12',
-  'Barangay Zone I': 'PS 12', 'Barangay Zone II': 'PS 12', 'Barangay Zone III': 'PS 12', 'Barangay Zone IV': 'PS 12',
+const isOfficerUnassigned = (o) => {
+  const b = (o?.assigned_barangay || '').trim();
+  return !b || b.toLowerCase() === 'unassigned' || b.toLowerCase() === 'n/a';
 };
 
-const getStationForBarangay = (brgy) => {
-  if (!brgy) return 'PS 12';
-  const clean = brgy.trim();
-  if (BARANGAY_STATION_MAP[clean]) return BARANGAY_STATION_MAP[clean];
-  const foundKey = Object.keys(BARANGAY_STATION_MAP).find(k => k.toLowerCase() === clean.toLowerCase());
-  return foundKey ? BARANGAY_STATION_MAP[foundKey] : 'PS 12';
+const extractRedeployDestination = (alertItem) => {
+  const msg = alertItem?.message || '';
+  const match = msg.match(/redeploy\s+\d+\s+officer\(s\)\s+to\s+([A-Za-z0-9\s\-().]+?)(?:\s*\(|$|\.)/i);
+  if (match && match[1]) {
+    const dest = match[1].trim();
+    if (dest.toLowerCase() !== 'other high-risk sectors') {
+      return dest;
+    }
+  }
+  return null;
+};
+
+const normalizeShiftForApi = (shiftLabel) => {
+  if (shiftLabel === 'Morning / Day') return 'Day';
+  if (shiftLabel === 'Afternoon / Day') return 'Afternoon';
+  if (shiftLabel === 'Evening / Night') return 'Evening';
+  if (shiftLabel === 'Dawn / Night') return 'Night';
+  return shiftLabel || 'Day';
 };
 
 export default function AlertsManager({ user, onAlertsCountChanged, onNavigateToTab }) {
@@ -117,52 +116,67 @@ export default function AlertsManager({ user, onAlertsCountChanged, onNavigateTo
       .catch(err => console.error("Acknowledge call failed:", err));
   };
 
-  // Quick Deploy Officer to the alert's barangay sector
-  const handleDeployOfficer = () => {
+  // Quick Deploy Officer to the alert's destination barangay sector
+  const handleDeployOfficer = async () => {
     if (!deployingOfficerId || !selectedAlert) return;
     const officer = officers.find(o => String(o.id) === String(deployingOfficerId));
     if (!officer) return;
 
+    const redeployDest = extractRedeployDestination(selectedAlert);
+    const destinationBarangay = redeployDest || (selectedAlert.barangay === 'ALL SECTORS' ? (officer.assigned_barangay || 'Santa Maria') : selectedAlert.barangay);
+    const destinationStation = getStationForBarangay(destinationBarangay);
+    const cleanShift = normalizeShiftForApi(deploymentShift);
+
     setDeployLoading(true);
-    fetch(`http://127.0.0.1:8000/api/v1/officers/${officer.id}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json'
-      },
-      body: JSON.stringify({
-        badge_number: officer.badge_number,
-        full_name: officer.full_name,
-        rank: officer.rank,
-        shift: deploymentShift,
-        status: officer.status,
-        assigned_barangay: selectedAlert.barangay
-      })
-    })
-      .then(res => {
-        if (!res.ok) throw new Error("API failed to update assignment.");
-        return res.json();
-      })
-      .then(() => {
-        showToast(`Successfully deployed ${officer.full_name} to ${selectedAlert.barangay}!`);
-        // Acknowledge the alert automatically now that the coverage gap is filled
-        handleAcknowledge(selectedAlert.id);
-        setSelectedAlert(null);
-        fetchRosterAndBarangays();
-      })
-      .catch(err => {
-        console.error(err);
-        showToast("Error updating officer assignment.");
-      })
-      .finally(() => {
-        setDeployLoading(false);
+    try {
+      // Acknowledge first so dynamic alert regeneration preserves it in Resolved Archive
+      await fetch(`http://127.0.0.1:8000/api/v1/alerts/${selectedAlert.id}/acknowledge`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({ user: user?.name || 'Chief of Police' })
       });
+
+      const res = await fetch(`http://127.0.0.1:8000/api/v1/officers/${officer.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          badge_number: officer.badge_number,
+          full_name: officer.full_name,
+          rank: officer.rank,
+          shift: cleanShift,
+          status: officer.status || 'Active',
+          assigned_barangay: destinationBarangay,
+          police_station: destinationStation,
+          alert_id: selectedAlert.id
+        })
+      });
+
+      if (!res.ok) throw new Error("API failed to update assignment.");
+      await res.json();
+
+      showToast(`Successfully deployed ${officer.full_name} to ${destinationBarangay}!`);
+      setSelectedAlert(null);
+      fetchAlerts();
+      fetchRosterAndBarangays();
+    } catch (err) {
+      console.error(err);
+      showToast("Error updating officer assignment.");
+    } finally {
+      setDeployLoading(false);
+    }
   };
 
   const handleCardClick = (e, alertItem) => {
     setSelectedAlert(alertItem);
     setDeployingOfficerId('');
     setDeploymentShift(alertItem.type === 'Patrol' ? 'Evening / Night' : 'Dawn / Night');
+    fetchRosterAndBarangays();
   };
 
   // Handle acknowledge all
@@ -816,11 +830,43 @@ export default function AlertsManager({ user, onAlertsCountChanged, onNavigateTo
             {/* 📍 JURISDICTION & STATION AUDIT */}
             {(() => {
               const targetStation = selectedAlert ? getStationForBarangay(selectedAlert.barangay) : 'PS 12';
-              const unassignedActiveOfficers = officers.filter(
-                o => o.status === 'Active' && (!o.assigned_barangay || o.assigned_barangay === 'Unassigned' || o.assigned_barangay === 'N/A' || o.assigned_barangay === '')
-              );
-              const primaryOfficers = unassignedActiveOfficers.filter(o => o.police_station === targetStation);
-              const backupOfficers = unassignedActiveOfficers.filter(o => o.police_station !== targetStation);
+              const redeployDest = extractRedeployDestination(selectedAlert);
+              const destinationBarangay = (redeployDest || selectedAlert?.barangay || '').trim().toLowerCase();
+              const sourceBarangay = (selectedAlert?.barangay || '').trim().toLowerCase();
+              const isCityWide = !sourceBarangay || sourceBarangay === 'all sectors';
+
+              const activeOfficersPool = officers.filter(o => o.status === 'Active');
+
+              const isPrimaryMatch = (o) => {
+                if (isCityWide) return true;
+                const oBrgy = (o.assigned_barangay || '').trim().toLowerCase();
+                return o.police_station === targetStation || oBrgy === sourceBarangay;
+              };
+
+              const primaryOfficers = activeOfficersPool
+                .filter(isPrimaryMatch)
+                .filter(o => {
+                  const oBrgy = (o.assigned_barangay || '').trim().toLowerCase();
+                  return !redeployDest || oBrgy !== destinationBarangay;
+                })
+                .sort((a, b) => {
+                  const aBrgy = (a.assigned_barangay || '').trim().toLowerCase();
+                  const bBrgy = (b.assigned_barangay || '').trim().toLowerCase();
+                  if (redeployDest) {
+                    const aInSource = aBrgy === sourceBarangay ? 0 : isOfficerUnassigned(a) ? 1 : 2;
+                    const bInSource = bBrgy === sourceBarangay ? 0 : isOfficerUnassigned(b) ? 1 : 2;
+                    return aInSource - bInSource;
+                  }
+                  const aRank = isOfficerUnassigned(a) ? 0 : aBrgy === sourceBarangay ? 2 : 1;
+                  const bRank = isOfficerUnassigned(b) ? 0 : bBrgy === sourceBarangay ? 2 : 1;
+                  return aRank - bRank;
+                });
+
+              const formatOfficerOption = (o) => {
+                const loc = isOfficerUnassigned(o) ? 'Standby' : `Brgy. ${o.assigned_barangay}`;
+                const stn = isCityWide ? `[${o.police_station}] ` : '';
+                return `👮 ${o.full_name} (${o.rank} - ${stn}${loc} • Shift: ${o.shift})`;
+              };
 
               return (
                 <div className="space-y-4">
@@ -831,7 +877,10 @@ export default function AlertsManager({ user, onAlertsCountChanged, onNavigateTo
                       </div>
                       <div>
                         <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Precinct Jurisdiction</span>
-                        <span className="text-xs font-bold text-slate-100">{targetStation} • Sector: {selectedAlert.barangay || 'City Wide'}</span>
+                        <span className="text-xs font-bold text-slate-100">
+                          {targetStation} • Sector: {selectedAlert.barangay || 'City Wide'}
+                          {redeployDest ? ` → ${redeployDest}` : ''}
+                        </span>
                       </div>
                     </div>
                     <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full border ${
@@ -839,7 +888,7 @@ export default function AlertsManager({ user, onAlertsCountChanged, onNavigateTo
                         ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' 
                         : 'bg-rose-500/10 text-rose-400 border-rose-500/20'
                     }`}>
-                      {primaryOfficers.length} Local Standby Officer{primaryOfficers.length !== 1 ? 's' : ''}
+                      {primaryOfficers.length} {isCityWide ? 'Available' : `${targetStation}`} Officer{primaryOfficers.length !== 1 ? 's' : ''}
                     </span>
                   </div>
 
@@ -871,7 +920,7 @@ export default function AlertsManager({ user, onAlertsCountChanged, onNavigateTo
                           Deploy Officer by Station Jurisdiction
                         </label>
                         <span className="text-[9px] text-slate-500">
-                          {targetStation} Officers Prioritized
+                          {isCityWide ? 'All Stations Eligible' : `${targetStation} Jurisdiction Only`}
                         </span>
                       </div>
                       <select
@@ -880,27 +929,19 @@ export default function AlertsManager({ user, onAlertsCountChanged, onNavigateTo
                         disabled={!isChief}
                         className="w-full bg-slate-950 border border-slate-850 focus:border-brand-500 rounded-xl px-3 py-2.5 text-xs text-slate-200 outline-none cursor-pointer max-w-full truncate disabled:opacity-60 disabled:cursor-not-allowed"
                       >
-                        <option value="">-- Select Standby Officer --</option>
-                        {primaryOfficers.length > 0 && (
-                          <optgroup label={`🎯 Primary Precinct (${targetStation}) - Jurisdiction Officers`}>
+                        <option value="">-- Select {isCityWide ? 'Active' : targetStation} Officer --</option>
+                        {primaryOfficers.length > 0 ? (
+                          <optgroup label={isCityWide ? '🎯 City-Wide Active Officers' : `🎯 ${targetStation} Jurisdiction Officers Only`}>
                             {primaryOfficers.map(o => (
                               <option key={o.id} value={o.id} className="bg-slate-900 text-slate-100">
-                                👮 {o.full_name} ({o.rank} - Standby Shift: {o.shift})
+                                {formatOfficerOption(o)}
                               </option>
                             ))}
                           </optgroup>
-                        )}
-                        {backupOfficers.length > 0 && (
-                          <optgroup label={`🛡️ Adjacent / Backup Precincts (Secondary Support)`}>
-                            {backupOfficers.map(o => (
-                              <option key={o.id} value={o.id} className="bg-slate-900 text-slate-300">
-                                👮 {o.full_name} ({o.rank} - [{o.police_station}] Standby Shift: {o.shift})
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                        {primaryOfficers.length === 0 && backupOfficers.length === 0 && (
-                          <option value="" disabled>No active standby officers available</option>
+                        ) : (
+                          <option value="" disabled>
+                            No active officers available in {isCityWide ? 'any station' : targetStation}
+                          </option>
                         )}
                       </select>
                     </div>

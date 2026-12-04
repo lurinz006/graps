@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Map, { Marker, Popup, NavigationControl, Source, Layer, useMap } from 'react-map-gl/mapbox';
 import { MapPin, AlertCircle, Info, Maximize2, X, Trash2, Calendar, Clock, Globe, PersonStanding } from 'lucide-react';
 import 'mapbox-gl/dist/mapbox-gl.css';
+import { getSeverityMeta } from '../utils/severityUtils';
 
 // Default initial viewport – centered on Zamboanga City.
 // The map is NOT bounds-locked. This is only the starting position.
@@ -446,8 +447,27 @@ export default function MapContainer({ points = [], onAddPoint, onDeletePoint, b
             className="rounded-xl overflow-hidden shadow-2xl"
           >
             <div className="text-sm p-2 bg-[#0B1120] text-[#f8fafc] w-[260px]">
-              <h4 className="font-bold text-white text-[11px] uppercase leading-tight mb-1 break-words">{selectedPoint.name}</h4>
-              <p className="text-[#A0AEC0] text-[10px] line-clamp-2 mt-1">{selectedPoint.description}</p>
+              <h4 className="font-bold text-white text-[11px] uppercase leading-tight mb-1 break-words">{selectedPoint.name || selectedPoint.incident_type}</h4>
+              {(() => {
+                const sevMeta = getSeverityMeta(selectedPoint);
+                return (
+                  <div className="mt-1.5 mb-1.5 space-y-1">
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[9px] font-bold border ${sevMeta.popupBadgeClass}`}>
+                      <span>{sevMeta.level} Severity</span>
+                      <span className="font-mono opacity-80">({sevMeta.score})</span>
+                    </span>
+                    <p className="text-[#CBD5E1] text-[10px] leading-snug">{sevMeta.reason}</p>
+                  </div>
+                );
+              })()}
+              {selectedPoint.offense && (
+                <p className="text-[#94A3B8] text-[9px] leading-snug mt-1">
+                  <span className="font-semibold text-[#CBD5E1]">Offense:</span> {selectedPoint.offense}
+                </p>
+              )}
+              {selectedPoint.description && (
+                <p className="text-[#A0AEC0] text-[10px] line-clamp-2 mt-1">{selectedPoint.description}</p>
+              )}
               <div className="mt-2.5 pt-2 border-t border-[#2D3748] text-[9px] text-[#A0AEC0] flex justify-between gap-4">
                 <div className="flex flex-col text-left gap-0.5">
                   <span className="font-semibold text-white">

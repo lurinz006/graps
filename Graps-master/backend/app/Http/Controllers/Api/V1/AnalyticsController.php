@@ -528,8 +528,10 @@ class AnalyticsController extends Controller
                 ->pluck('count', 'barangay')
                 ->toArray();
 
-            // 3. Count officers per barangay
+            // 3. Count active/deployed patrol officers per barangay
             $officersCount = DB::table('officers')
+                ->whereIn('status', ['Active', 'Deployed'])
+                ->whereNotNull('assigned_barangay')
                 ->select(DB::raw('upper(assigned_barangay) as assigned_barangay'), DB::raw('count(*) as count'))
                 ->groupBy(DB::raw('upper(assigned_barangay)'))
                 ->pluck('count', 'assigned_barangay')
@@ -1000,7 +1002,7 @@ class AnalyticsController extends Controller
             'full_name' => 'required|string',
             'rank' => 'required|string',
             'assigned_barangay' => 'nullable|string',
-            'shift' => 'nullable|string|in:Day,Evening,Night,Afternoon',
+            'shift' => 'nullable|string',
             'status' => 'nullable|string|in:Active,Deployed,On-Leave,Off-Duty',
             'police_station' => 'nullable|string',
         ]);
@@ -1036,7 +1038,7 @@ class AnalyticsController extends Controller
             'full_name' => 'nullable|string',
             'rank' => 'nullable|string',
             'assigned_barangay' => 'nullable|string',
-            'shift' => 'nullable|string|in:Day,Evening,Night,Afternoon',
+            'shift' => 'nullable|string',
             'status' => 'nullable|string|in:Active,Deployed,On-Leave,Off-Duty',
             'police_station' => 'nullable|string',
         ]);
@@ -1046,11 +1048,24 @@ class AnalyticsController extends Controller
         }
 
         try {
-            $updated = DB::table('officers')
+            $validated = $validator->validated();
+            $updateData = array_merge($validated, ['updated_at' => now()]);
+
+            DB::table('officers')
                 ->where('id', $id)
-                ->update(array_merge(array_filter($validator->validated()), [
-                    'updated_at' => now(),
-                ]));
+                ->update($updateData);
+
+            // Preserve resolved alert when deployed directly from an Alert modal
+            if ($request->filled('alert_id')) {
+                DB::table('alerts')
+                    ->where('id', $request->input('alert_id'))
+                    ->update([
+                        'acknowledged' => true,
+                        'acknowledged_by' => $request->input('user', 'Chief of Police'),
+                        'acknowledged_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+            }
 
             // Generate dynamic alerts based on new DB state
             $this->generateDynamicAlerts();
@@ -1094,7 +1109,7 @@ class AnalyticsController extends Controller
             'officers.*.full_name' => 'required|string',
             'officers.*.rank' => 'required|string',
             'officers.*.assigned_barangay' => 'nullable|string',
-            'officers.*.shift' => 'nullable|string|in:Day,Evening,Night,Afternoon',
+            'officers.*.shift' => 'nullable|string',
             'officers.*.status' => 'nullable|string|in:Active,Deployed,On-Leave,Off-Duty',
             'officers.*.police_station' => 'nullable|string',
         ]);

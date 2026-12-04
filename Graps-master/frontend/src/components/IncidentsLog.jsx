@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Search, Plus, Eye, Download, X, Calendar, MapPin, ShieldAlert, FileText, Clock, Trash2, AlertCircle } from 'lucide-react';
+import { getSeverityMeta } from '../utils/severityUtils';
 
 export default function IncidentsLog({ points, onAddPoint, onDeletePoint, barangayList = [], user }) {
   const [searchTerm, setSearchTerm] = useState('');
@@ -79,7 +80,7 @@ export default function IncidentsLog({ points, onAddPoint, onDeletePoint, barang
       const matchYear = filterYear === 'all' || year === filterYear;
 
       // Severity filter
-      const sev = p.value >= 100 ? 'critical' : p.value >= 50 ? 'high' : p.value >= 25 ? 'medium' : 'low';
+      const sev = getSeverityMeta(p).level.toLowerCase();
       const matchSeverity = filterSeverity === 'all' || sev === filterSeverity.toLowerCase();
 
       // Type filter
@@ -106,7 +107,7 @@ export default function IncidentsLog({ points, onAddPoint, onDeletePoint, barang
   const handleExportCSV = () => {
     const headers = 'Incident ID,Date Committed,Time Committed,Barangay,Incident Type,Offense,Severity,Coordinates\n';
     const rows = filteredIncidents.map(p => {
-      const sev = p.value >= 100 ? 'Critical' : p.value >= 50 ? 'High' : p.value >= 25 ? 'Medium' : 'Low';
+      const sev = getSeverityMeta(p).level;
       const cleanOffense = p.offense ? p.offense.replace(/"/g, '""') : '';
       return `"${p.id || 'N/A'}","${p.date_committed}","${p.time_committed}","${p.barangay}","${p.incident_type}","${cleanOffense}","${sev}","${p.latitude}, ${p.longitude}"`;
     }).join('\n');
@@ -297,9 +298,8 @@ export default function IncidentsLog({ points, onAddPoint, onDeletePoint, barang
                 </tr>
               ) : (
                 paginatedIncidents.map((pt) => {
-                  const isCritical = pt.value >= 100;
-                  const isHigh = pt.value >= 50 && pt.value < 100;
-                  const isMedium = pt.value >= 25 && pt.value < 50;
+                  const sevMeta = getSeverityMeta(pt);
+                  const showOffenseSubline = pt.offense && pt.offense.trim().toLowerCase() !== String(pt.incident_type || pt.name || '').trim().toLowerCase();
 
                   return (
                     <tr key={pt.id} className="hover:bg-slate-950/20 transition-colors">
@@ -307,18 +307,20 @@ export default function IncidentsLog({ points, onAddPoint, onDeletePoint, barang
                       <td className="py-3.5 px-5 text-slate-350">{pt.date_committed || 'N/A'}</td>
                       <td className="py-3.5 px-5 text-slate-400 font-mono">{pt.time_committed || 'N/A'}</td>
                       <td className="py-3.5 px-5 text-slate-200 font-medium">{pt.barangay || 'N/A'}</td>
-                      <td className="py-3.5 px-5 text-slate-300 truncate max-w-[200px]" title={pt.offense || pt.name}>
-                        {pt.incident_type || pt.name}
+                      <td className="py-3.5 px-5 text-slate-300 max-w-[260px]" title={pt.offense || pt.name}>
+                        <div className="truncate font-medium text-slate-200">{pt.incident_type || pt.name}</div>
+                        {showOffenseSubline && (
+                          <div className="truncate text-[10px] text-slate-400 mt-0.5">{pt.offense}</div>
+                        )}
                       </td>
-                      <td className="py-3.5 px-5">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border ${
-                          isCritical ? 'bg-rose-500/10 text-rose-450 border-rose-500/20' :
-                          isHigh ? 'bg-orange-600/25 text-orange-600 dark:text-orange-400 border-orange-600/50 font-black' :
-                          isMedium ? 'bg-yellow-500/10 text-yellow-450 border-yellow-500/20' :
-                          'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                        }`}>
-                          {isCritical ? 'Critical' : isHigh ? 'High' : isMedium ? 'Medium' : 'Low'}
+                      <td className="py-3.5 px-5" title={sevMeta.reason}>
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border ${sevMeta.badgeClass}`}>
+                          <span>{sevMeta.level}</span>
+                          <span className="opacity-75 font-mono">({sevMeta.score})</span>
                         </span>
+                        <div className="text-[10px] text-slate-400 mt-0.5 truncate max-w-[185px]">
+                          {sevMeta.shortReason}
+                        </div>
                       </td>
                       <td className="py-3.5 px-5 text-right">
                         <div className="flex justify-end gap-2 items-center">
@@ -405,12 +407,36 @@ export default function IncidentsLog({ points, onAddPoint, onDeletePoint, barang
                 <p className="text-xs text-slate-200 mt-1.5 leading-relaxed font-semibold">
                   {selectedIncident.offense || selectedIncident.name}
                 </p>
+                {selectedIncident.incident_type && (
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Incident Type: <span className="text-slate-300 font-medium">{selectedIncident.incident_type}</span>
+                  </p>
+                )}
                 {selectedIncident.description && (
                   <p className="text-[11px] text-slate-450 mt-2 italic leading-relaxed border-t border-slate-900 pt-2">
                     {selectedIncident.description}
                   </p>
                 )}
               </div>
+
+              {/* Automated Severity Classification & Basis */}
+              {(() => {
+                const selectedSev = getSeverityMeta(selectedIncident);
+                return (
+                  <div className="bg-slate-950 p-4 rounded-2xl border border-slate-850">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Severity Classification &amp; Basis</span>
+                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded text-[10px] font-bold border ${selectedSev.badgeClass}`}>
+                        <span>{selectedSev.level}</span>
+                        <span className="font-mono opacity-80">Score: {selectedSev.score} ({selectedSev.thresholdLabel})</span>
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-300 mt-2 leading-relaxed">
+                      {selectedSev.reason}
+                    </p>
+                  </div>
+                );
+              })()}
 
               {/* Grid Metadata details */}
               <div className="grid grid-cols-2 gap-4">
